@@ -321,3 +321,21 @@ fn conquest_populate_grows_only_conquest_trees() {
         assert!(game.is_empty(), "{}: {game:?}", s.id);
     }
 }
+
+/// Populate with Dynamic Trees: the trees it stands are the mod's, and a
+/// script's `oak@dynamic` is one.
+#[test]
+fn populate_grows_dynamic_trees() {
+    use massif_core::generate::{GenParams, Landform, generate};
+    let of_the_mod = |d: &massif_core::objects::ObjectDef| d.palette.iter().any(|b| b.starts_with("dynamictrees:"));
+    let mut trees = Vec::new();
+    for on in [false, true] {
+        let mut w = generate(&GenParams { tiles_x: 2, tiles_z: 2, landform: Landform::Hills, seed: 3, ..GenParams::default() });
+        let settings = massif_core::populate::Settings { dynamic_trees: on, ..Default::default() };
+        let laid = crate::populate_ui::populate(&mut w, 0, &settings, &Default::default(), None, &[], None, &Default::default()).unwrap();
+        trees.push(laid.registry.as_ref().unwrap_or(&w.registry).objects.iter().filter(|d| of_the_mod(d)).count());
+    }
+    assert!(trees[0] == 0 && trees[1] > 0, "{trees:?}");
+    let s = massif_core::species::find(&[], "oak@dynamic").unwrap();
+    assert!(of_the_mod(&s.trees_and_sizes(1)[0]));
+}

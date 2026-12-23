@@ -138,6 +138,15 @@ pub struct ExportContext<'a> {
     soft: std::collections::HashSet<u16>,
     /// The objects' states that are of a trunk.
     trunks: std::collections::HashSet<u16>,
+    /// The objects' states that are wood, shells and soil of Dynamic Trees
+    /// (no object takes their place: a tree cut there would fall), and its
+    /// leaves, which take the place of air and plants only.
+    dynamic_wood: std::collections::HashSet<u16>,
+    dynamic_leaves: std::collections::HashSet<u16>,
+    /// The soils of Dynamic Trees among the objects' states, and the one
+    /// each of the ground's blocks becomes under its trunks.
+    rooty: std::collections::HashSet<u16>,
+    rooty_of: HashMap<u16, u16>,
     /// The blocks of smooth covers that smother them.
     smothering: std::collections::HashSet<u16>,
     /// Every state a smooth cover lays: the ground under it stays whole,
@@ -482,7 +491,12 @@ impl<'a> ExportContext<'a> {
         let mut lying: std::collections::HashSet<u16> = std::collections::HashSet::new();
         let mut reaching: std::collections::HashSet<u16> = std::collections::HashSet::new();
         let mut trunks: std::collections::HashSet<u16> = std::collections::HashSet::new();
+        use massif_core::treegen::dynamic;
+        let (mut dynamic_wood, mut dynamic_leaves, mut rooty) = (std::collections::HashSet::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
         let lies = |state: &str| {
+            if dynamic::is_wood(state) {
+                return false;
+            }
             let name = state.split('[').next().unwrap_or(state);
             massif_core::registry::plant_color(state).is_some() || ["leaves", "carpet", "_layer", "fallen", "branch", "twig", "moss_clump", "pebble", "small_stones"].iter().any(|w| name.contains(w))
         };
@@ -534,9 +548,20 @@ impl<'a> ExportContext<'a> {
                                     numbered.push(number);
                                 }
                                 let id = (states.len() - 1).min(SKIP as usize - 1) as u16;
-                                let trunk = !name.contains("branch") && ["_log", "_wood", "_stem", "_hyphae", "stump", "trunk"].iter().any(|w| name.contains(w));
+                                let wood = dynamic::is_wood(&state);
+                                let leaves = !wood && name.starts_with("dynamictrees:");
+                                if dynamic::is_rooty(&state) {
+                                    rooty.insert(id);
+                                }
+                                let trunk = wood || !name.contains("branch") && ["_log", "_wood", "_stem", "_hyphae", "stump", "trunk"].iter().any(|w| name.contains(w));
                                 if trunk {
                                     trunks.insert(id);
+                                }
+                                if wood {
+                                    dynamic_wood.insert(id);
+                                }
+                                if leaves {
+                                    dynamic_leaves.insert(id);
                                 }
                                 let lie = lies(&state);
                                 if lie {
@@ -558,6 +583,12 @@ impl<'a> ExportContext<'a> {
                                     if trunk {
                                         trunks.insert(wet);
                                     }
+                                    if wood {
+                                        dynamic_wood.insert(wet);
+                                    }
+                                    if leaves {
+                                        dynamic_leaves.insert(wet);
+                                    }
                                     if reach {
                                         reaching.insert(wet);
                                     }
@@ -573,6 +604,20 @@ impl<'a> ExportContext<'a> {
                 ways.push(ids);
             }
             objects.push(ways);
+        }
+        // The soil Dynamic Trees' trunks stand on, of each block of ground.
+        let mut rooty_of = HashMap::new();
+        if !rooty.is_empty() {
+            for k in 1..reg.blocks.len().min(states.len()) {
+                let state = dynamic::rooty(&states[k].0);
+                let id = *known.entry(state.clone()).or_insert_with(|| {
+                    let props = BlockDef { state, color: [0; 3] };
+                    states.push((props.name().to_owned(), props.properties().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()));
+                    (states.len() - 1).min(SKIP as usize - 1) as u16
+                });
+                dynamic_wood.insert(id);
+                rooty_of.insert(k as u16, id);
+            }
         }
         // The structures' blocks, as they stand.
         let mut structures = Vec::with_capacity(dim.structures.len());
@@ -927,6 +972,10 @@ impl<'a> ExportContext<'a> {
             smothering,
             perching,
             trunks,
+            dynamic_wood,
+            dynamic_leaves,
+            rooty,
+            rooty_of,
             soft,
             smooth_covers,
             lying,
@@ -1841,6 +1890,17 @@ fn stand_objects(ctx: &ExportContext, objects: &[Placement], x0: i32, z0: i32, b
                     }
                     let i = (((y - min_y) as usize) << 8) | column;
                     let old = blocks[i];
+                    if ctx.dynamic_wood.contains(&old) {
+                        continue;
+                    }
+                    // Dynamic Trees' trunks stand on soil of the ground.
+                    if ctx.rooty.contains(&state) {
+                        blocks[i] = ctx.rooty_of.get(&old).copied().unwrap_or(state);
+                        continue;
+                    }
+                    if old >= ctx.first_object && old < ctx.first_ore && ctx.dynamic_leaves.contains(&state) {
+                        continue;
+                    }
                     // Unless it replaces the ground, an object only takes
                     // the place of air, water, plants and other objects; a
                     // sub-canopy one, of air, water and plants.

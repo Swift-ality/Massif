@@ -7972,6 +7972,11 @@ impl MassifApp {
                         self.map_cache.invalidate_all();
                         self.view3d.invalidate_all();
                     }
+                    Choice::Dynamic(on) => {
+                        crate::grow_trees::set_dynamic(&mut form, on, &mut self.doc);
+                        self.map_cache.invalidate_all();
+                        self.view3d.invalidate_all();
+                    }
                 }
                 if keep {
                     self.dialog = Some(Dialog::GrowTrees(form));

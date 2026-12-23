@@ -840,7 +840,10 @@ pub fn other_name(id: &str) -> Option<&'static str> {
 
 impl Catalogue {
     pub fn block(&self, id: &str) -> Option<&Block> {
-        let id = id.split('[').next().unwrap_or(id);
+        // (Dynamic Trees draws its blocks by code: as the game's wood and
+        // leaves they are of.)
+        let look = massif_core::treegen::dynamic::look(id);
+        let id = look.split('[').next().unwrap_or(&look);
         self.blocks.binary_search_by(|b| b.id.as_str().cmp(id)).ok().map(|i| &self.blocks[i])
     }
 

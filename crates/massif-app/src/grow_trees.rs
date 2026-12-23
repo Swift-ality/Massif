@@ -9,7 +9,7 @@ use egui::{RichText, TextureHandle, TextureOptions, Ui, vec2};
 use massif_core::objects::{ObjectDef, ObjectLayerDef};
 use massif_core::species::{Origin, Recipe, Species};
 use massif_core::blockset::BlockSet;
-use massif_core::treegen::{Crown, Engine, Form, TreeParams, TreeScale, grow, variants};
+use massif_core::treegen::{Crown, Engine, Form, TreeParams, TreeScale, dynamic, grow, variants};
 use crate::doc::Document;
 
 /// The woods offered, as the game names them.
@@ -102,6 +102,9 @@ pub enum Choice {
     /// Keep the settings as the species (`None`), or as a new one of this
     /// name: every tree of it in the map grows again.
     Save(Option<String>),
+    /// Grow every species of the map as trees of Dynamic Trees, or as
+    /// before.
+    Dynamic(bool),
 }
 
 impl GrowForm {
@@ -168,7 +171,9 @@ impl GrowForm {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(COLUMN);
-                            self.settings(ui, conquest_loaded(catalogue));
+                            if let Some(on) = self.settings(ui, conquest_loaded(catalogue)) {
+                                choice = Choice::Dynamic(on);
+                            }
                         });
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
@@ -222,8 +227,17 @@ impl GrowForm {
         choice
     }
 
-    fn settings(&mut self, ui: &mut Ui, conquest_loaded: bool) {
+    /// Whether the settings grow a tree of Dynamic Trees.
+    fn is_dynamic(&self) -> bool {
+        self.params.engine == Engine::Dynamic
+    }
+
+    /// The first column of settings: gives whether every species of the map
+    /// is to grow as Dynamic Trees (or no longer), when asked.
+    fn settings(&mut self, ui: &mut Ui, conquest_loaded: bool) -> Option<bool> {
         let pal = Palette::of(ui);
+        let mut every = None;
+        let mut dynamic_on = self.is_dynamic();
         let head = |ui: &mut Ui, name: &str| {
             ui.add_space(4.0);
             ui.label(RichText::new(name).size(11.5).color(pal.weak).medium());
@@ -250,6 +264,14 @@ impl GrowForm {
                     *p = massif_core::species::rescale(p, TreeScale::ALL[k]);
                 }
             });
+            row(ui, tr!("Dynamic Trees"), |ui| {
+                if crate::widgets::checkbox(ui, &mut dynamic_on, tr!("Use the mod")).on_hover_text(tr!("Grown as the Dynamic Trees mod grows them, in its own branches, leaves and rooty soil: in the game they fall whole, grow and seed as its trees do")).changed() {
+                    use_dynamic(p, dynamic_on);
+                }
+            });
+            if dynamic_on {
+                return;
+            }
             row(ui, tr!("Block set"), |ui| {
                 let conquest = p.block_set.is_some();
                 // (Conquest Reforged only with its blocks loaded; a species
@@ -284,7 +306,7 @@ impl GrowForm {
             if p.block_set.is_none() {
                 p.engine = Engine::Rules;
             }
-            let engines: &[Engine] = if p.block_set.is_some() { &Engine::ALL } else { &[Engine::Rules] };
+            let engines: &[Engine] = if p.block_set.is_some() { &[Engine::Rules, Engine::Growth] } else { &[Engine::Rules] };
             row(ui, tr!("Engine"), |ui| {
                 let names: Vec<&str> = engines.iter().map(|e| tr(e.name())).collect();
                 let on: Vec<bool> = engines.iter().map(|&e| e == p.engine).collect();
@@ -300,6 +322,21 @@ impl GrowForm {
                 }
             });
         });
+        if dynamic_on {
+            self.dynamic_settings(ui);
+        }
+        ui.horizontal_wrapped(|ui| {
+            let on = massif_core::species::is_dynamic(&crate::species_ui::own(ui.ctx()));
+            if ui.button(tr!("Dynamic Trees for every species")).on_hover_text(tr!("Every species of the map the mod has a tree for: what the Forest node, Populate and vegetation groups grow, and the trees already on the map. One step to undo")).clicked() {
+                every = Some(true);
+            }
+            if on && ui.button(tr!("Back to the game's trees")).clicked() {
+                every = Some(false);
+            }
+        });
+        if dynamic_on {
+            return every;
+        }
         if !conquest_loaded {
             ui.label(RichText::new(tr!("Conquest Reforged's trees need the mod's blocks: load it in File ▸ Game & mods….")).size(11.0).color(pal.weak));
         }
@@ -339,6 +376,38 @@ impl GrowForm {
         if let Some(k) = crate::widgets::button_rows(ui, "grow crown", &crowns, &on) {
             p.crown = Crown::ALL[k];
         }
+        every
+    }
+
+    /// The settings of a tree of Dynamic Trees: which of the mod's, and how
+    /// tall.
+    fn dynamic_settings(&mut self, ui: &mut Ui) {
+        let pal = Palette::of(ui);
+        let p = &mut self.params;
+        ui.add_space(4.0);
+        well(ui, |ui| {
+            row(ui, tr!("Tree"), |ui| {
+                let swamp = p.leaves == "oak" && p.crown == Crown::Weeping;
+                let shown = if !dynamic::has(p) { tr!("The game's own").to_owned() } else if swamp { tr!("Swamp oak").to_owned() } else { pretty(&p.leaves) };
+                crate::widgets::combo("grow dynamic tree").selected_text(shown).width(190.0).show_ui(ui, |ui| {
+                    for w in dynamic::WOODS {
+                        if ui.selectable_label(dynamic::has(p) && !swamp && p.leaves == w, pretty(w)).clicked() {
+                            pick_dynamic(p, w, Crown::Round);
+                        }
+                    }
+                    if ui.selectable_label(dynamic::has(p) && swamp, tr!("Swamp oak")).clicked() {
+                        pick_dynamic(p, "oak", Crown::Weeping);
+                    }
+                });
+            });
+            row(ui, tr!("Height"), |ui| {
+                ui.add(Field::new(&mut p.height, 5.0..=128.0).max_decimals(0).suffix(tr!(" blocks"))).on_hover_text(tr!("The mod's shapes nearest to it are grown. Birches, spruces and jungle trees taller than its common ones are its tall and mega trees"));
+            });
+        });
+        if !dynamic::has(p) {
+            ui.label(RichText::new(tr!("The mod has no tree like this one: it grows in the game's blocks.")).size(11.0).color(pal.weak));
+        }
+        ui.label(RichText::new(tr!("Export the map for a version the mod is made for (Minecraft 1.20.1, 1.21.1 or 26.1.2) and play it with Dynamic Trees installed: without the mod, these trees are missing.")).size(11.0).color(pal.weak));
     }
 
     /// The leaves, the blocks, the seeds and More settings: the second
@@ -350,7 +419,20 @@ impl GrowForm {
             ui.label(RichText::new(name).size(11.5).color(pal.weak).medium());
             ui.add_space(2.0);
         };
+        let dynamic_on = self.is_dynamic();
         let p = &mut self.params;
+        if dynamic_on {
+            head(ui, tr!("Variants"));
+            well(ui, |ui| {
+                row(ui, tr!("Seed"), |ui| {
+                    crate::widgets::seed(ui, &mut p.seed, 999_999, 120.0);
+                });
+                row(ui, tr!("Trees"), |ui| {
+                    ui.add(Field::new(&mut self.count, 1..=32)).on_hover_text(tr!("How many to add, each of its own seed after this one"));
+                });
+            });
+            return;
+        }
         head(ui, tr!("Leaves"));
         well(ui, |ui| {
             row(ui, tr!("Clump size"), |ui| {
@@ -468,7 +550,16 @@ impl GrowForm {
         if !conquest && self.shown == Shown::Conquest {
             self.shown = Shown::Minecraft;
         }
+        // (Dynamic Trees' are shapes in blocks from the start.)
+        let of_the_mod = self.is_dynamic();
+        if of_the_mod {
+            self.shown = Shown::Minecraft;
+        }
         ui.horizontal(|ui| {
+            if of_the_mod {
+                ui.label(RichText::new(tr!("Dynamic Trees")).size(12.0).color(pal.weak));
+                return;
+            }
             let names = [tr!("Procedural"), "Minecraft", "Conquest"];
             let all = [Shown::Procedural, Shown::Minecraft, Shown::Conquest];
             let n = if conquest { 3 } else { 2 };
@@ -607,6 +698,46 @@ pub fn save(form: &mut GrowForm, new: Option<String>, doc: &mut Document) {
     form.saved(&s, regrown);
 }
 
+/// Grow every species of the map as trees of Dynamic Trees (`on`) or as
+/// they were, the trees of the map again, as one step to undo; `form`
+/// shows its species as it now is.
+pub fn set_dynamic(form: &mut GrowForm, on: bool, doc: &mut Document) {
+    let mut reg = doc.world.registry.clone();
+    let regrown = massif_core::species::set_dynamic(&mut reg, on);
+    let species = massif_core::species::find(&reg.species, &form.species);
+    if reg.species != doc.world.registry.species {
+        doc.history.begin(if on { tr!("Dynamic Trees") } else { tr!("Back to the game's trees") }, 0);
+        doc.history.set_settings(&mut doc.world, None, Some(reg));
+        doc.history.commit();
+        doc.mark_changed();
+    }
+    match species {
+        Some(s) if s.is_grown() => form.pick(&s),
+        // (One of the tree pack again: not edited here.)
+        _ => form.pick(&massif_core::species::find(&doc.world.registry.species, "oak").expect("a built-in species")),
+    }
+    form.said = Some(trn!("{n} tree of the map grown again", "{n} trees of the map grown again", n = regrown));
+}
+
+/// Make `p` grow as a tree of Dynamic Trees, or no longer.
+fn use_dynamic(p: &mut TreeParams, on: bool) {
+    p.engine = if on { Engine::Dynamic } else { Engine::Rules };
+    if on && p.block_set.take().is_some() {
+        // (Woods and leaves of the other mod: oak's.)
+        let (woods, leaves) = offered(None);
+        if !woods.contains(&p.wood) || !leaves.contains(&p.leaves) {
+            (p.wood, p.leaves) = ("oak".into(), "oak".into());
+        }
+    }
+}
+
+/// Make `p` the mod's tree of `wood`: alive and in leaf.
+fn pick_dynamic(p: &mut TreeParams, wood: &str, crown: Crown) {
+    (p.wood, p.leaves, p.crown, p.form) = (wood.to_owned(), wood.to_owned(), crown, Form::Alive);
+    p.leaf_density = if p.leaf_density > 0.0 { p.leaf_density } else { 1.0 };
+    p.height = p.height.max(5.0);
+}
+
 /// How many of the next seeds' trees are shown under the tree.
 const NEXT: usize = 4;
 
@@ -640,6 +771,10 @@ pub fn trees(p: &TreeParams, name: &str, count: usize) -> (Vec<ObjectDef>, Vec<O
             q.height = (p.height * scale).max(4.0);
             q.trunk = (p.trunk * scale.sqrt()).max(1.0);
             q.leaf_size = p.leaf_size * scale.sqrt();
+            // (Dynamic Trees has no bushes: the game's blocks make them.)
+            if q.engine == Engine::Dynamic && (scale < 0.5 || !dynamic::has(p)) {
+                q.engine = Engine::Rules;
+            }
             grow(&q, &format!("{name} {} ({what})", k + 1))
         })
         .collect();

@@ -4350,3 +4350,68 @@ fn smooth_snow_keeps_clear_of_the_water() {
     assert!(dry > 3, "{dry} layers of snow left");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Trees of the Dynamic Trees mod on hills: every branch exported holds to
+/// a trunk on the mod's soil, that of the ground it stands in; no leaves
+/// but the mod's rules' (none over another tree's wood).
+#[test]
+fn dynamic_trees_stand_whole_on_their_soil() {
+    use massif_core::treegen::dynamic;
+    use std::collections::HashSet;
+    let mut w = generate(&GenParams { tiles_x: 2, tiles_z: 2, landform: Landform::Hills, seed: 11, ..GenParams::default() });
+    massif_core::species::set_dynamic(&mut w.registry, true);
+    let mix: Vec<_> = ["oak", "spruce", "great_oak", "giant_sequoia"].iter().map(|s| (massif_core::species::find(&w.registry.species, s).unwrap(), 1)).collect();
+    let n = massif_core::species::install_mix("Mod wood", &mix, &mut w.registry);
+    w.registry.object_layers[n as usize - 1].density = 1.0;
+    w.registry.object_layers[n as usize - 1].soil_only = false;
+    let mut h = History::default();
+    h.begin("wood", 0);
+    ops::paint_objects(&mut h.edit(&mut w, 0), &hard(90.0), 0.0, 0.0, n, 1);
+    h.commit();
+    let bare = {
+        let mut bare = w.snapshot();
+        bare.registry.object_layers[n as usize - 1].density = 0.0;
+        bare
+    };
+    let options = ExportOptions { target: Target::release("1.21.1").unwrap(), ..ExportOptions::default() };
+    let (dir, bare_dir) = (temp_dir("dynamic"), temp_dir("dynamic-bare"));
+    export(&w.snapshot(), &dir, &options, &Progress::default()).unwrap();
+    export(&bare, &bare_dir, &options, &Progress::default()).unwrap();
+    let (mut r, mut ground) = (Reader::new(&dir), Reader::new(&bare_dir));
+    let (mut wood, mut soils, mut leaves) = (HashSet::new(), Vec::new(), 0);
+    let mut kinds = HashSet::new();
+    for z in -110..110 {
+        for x in -110..110 {
+            for y in 40..200 {
+                let b = r.block(x, y, z);
+                if b.starts_with("dynamictrees:rooty_") {
+                    let was = ground.block(x, y, z);
+                    assert_eq!(b, dynamic::rooty(&was).split('[').next().unwrap(), "on {was}");
+                    soils.push((x, y, z));
+                    kinds.insert(b);
+                } else if b.starts_with("dynamictrees:") && b.ends_with("_branch") {
+                    wood.insert((x, y, z));
+                } else if b.starts_with("dynamictrees:") {
+                    leaves += 1;
+                }
+            }
+        }
+    }
+    assert!(soils.len() > 40 && wood.len() > 400 && leaves > 4000, "{} trees, {} branches, {leaves} leaves", soils.len(), wood.len());
+    let trunks = soils.iter().filter(|p| wood.contains(&(p.0, p.1 + 1, p.2))).count();
+    assert_eq!(trunks, soils.len(), "a trunk on every soil");
+    let mut queue = soils.clone();
+    let mut held = HashSet::new();
+    while let Some((x, y, z)) = queue.pop() {
+        for d in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            let q = (x + d.0, y + d.1, z + d.2);
+            if wood.contains(&q) && held.insert(q) {
+                queue.push(q);
+            }
+        }
+    }
+    println!("{} trees on {kinds:?}, {} branches, {} loose", soils.len(), wood.len(), wood.len() - held.len());
+    assert!((wood.len() - held.len()) * 100 < wood.len(), "{} of {} branches hold to nothing", wood.len() - held.len(), wood.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&bare_dir).unwrap();
+}

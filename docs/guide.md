@@ -1666,6 +1666,7 @@ of the map's own) and change what makes it:
 | Blocks | **Survival**: only logs and leaves, the blocks a tree of the game has. **Detailed**: thin branches of fences and walls, trunks that flare at their foot with stairs and slabs |
 | Block set | **Minecraft**, the game's blocks, or **Conquest Reforged** (Experimental): the mod's logs, log branches of every thickness, bark, leaves and needle plates, by the part of the tree they make; its Wood and Leaves lists are the mod's. A map of them is for the mod |
 | Engine | **Rules**, the trees Massif has always grown. **Growth** (Experimental, offered in Grow trees with Conquest Reforged's blocks only for now; the game's blocks grow by Rules) grows them limb by limb towards the light, as a real tree fills its crown: a conifer's needles in pads and sprays, a broadleaf's leaves in clumps at its twigs' ends with the sky between them. With Conquest Reforged and a wood that has the mod's diagonal branches (oak, orange pine, beech, birch, acacia), it lays the tree as the mod's builders do: see below |
+| Dynamic Trees | **Use the mod**: the tree is one of the [Dynamic Trees](https://github.com/DynamicTreesTeam/DynamicTrees) mod's, in the mod's own blocks; see below. Only the kind of tree, its Height and its seed are then asked |
 | Form | **Alive**, or **Dead** (broken high up, a few bare limbs left), **Fallen** (lying along the ground, its root plate raised) or **Stump** (cut a block or a few above the ground) |
 | Height, Trunk width | The tree's size, up to 128 blocks tall and 9 across; each seed varies it a little |
 | Limbs | How many limbs leave the trunk, in a spiral (in whorls for a cone) |
@@ -1688,6 +1689,28 @@ the species picked, until **The species' own Scale and Blocks** takes them
 off. A bare id grows as the species says. A graph made before 1.5.1 has its
 Forests' built-in species written so (`oak@grand`), so that it grows the
 trees it grew.
+
+**Dynamic Trees** grows the trees of that mod as it grows them itself when
+a world is generated: its shapes, each branch as thick as those it carries,
+its leaves, and its rooty soil under the trunk, so that in the game they
+fall whole, grow and seed as its trees do. It has oaks, swamp oaks, birches,
+spruces, jungle trees, acacias, dark oaks and cherries; a birch, spruce or
+jungle tree taller than its common ones is its tall or mega tree. What it
+has no tree for (palms, dead trees, bushes, mangroves, pale oaks) grows in
+the game's blocks. **Dynamic Trees for every species** switches the whole
+map, the tree pack's species too: what the Forest node, Populate and
+vegetation groups grow from then on, and the trees already standing (one
+step to undo); **Back to the game's trees** switches it back. The mod's
+trees are wider than the game's: object layers left at their own spacing
+follow, and a terrain graph's Forest spreads them when it is applied again.
+Populate has the same choice under its trees. A script grows one as
+`oak@dynamic`. On export the soil under each trunk is that of the ground it
+stands in. Export for a version the mod is made for (Minecraft 1.20.1,
+1.21.1 or 26.1.2) and play the map with the mod installed: without it,
+these trees are missing. In the game the mod treats its tall birches, mega
+spruces, mega jungle trees and swamp oaks as common ones of their wood when
+they grow on or seed. The World 3D view draws every branch as a whole block
+of wood; Grow trees shows them as thick as they are.
 
 **Growth with Conquest Reforged** lays a tree as the mod's builders lay
 theirs by hand, piece by piece. The trunk stands on one block, three

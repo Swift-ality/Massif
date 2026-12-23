@@ -506,6 +506,10 @@ impl Materials {
     }
 
     fn resolve(&self, inner: &mut Inner, name: &str, properties: &[(&str, &str)]) -> Material {
+        // (Dynamic Trees draws its blocks by code: as the game's wood and
+        // leaves they are of.)
+        let look = massif_core::treegen::dynamic::look(name);
+        let name = look.split('[').next().unwrap_or(&look);
         let mut m = self.resolve_shape(inner, name, properties);
         if !matches!(m.class, Class::Water | Class::Lava) {
             let short = name.rsplit(':').next().unwrap_or(name);

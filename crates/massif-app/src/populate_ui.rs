@@ -195,6 +195,11 @@ impl PopulateForm {
             family(ui, tr!("Ores"), &mut s.ores, Some(tr!("The game's ores for the map's depth, as rich as set: the settings of Edit ▸ Ores, for the whole map")));
             family(ui, tr!("Villages"), &mut s.villages, Some(tr!("The game's villages on flat land of the biomes they grow in, as structures to move, draw again or delete")));
         });
+        if massif_core::species::is_dynamic(&crate::species_ui::own(ui.ctx())) {
+            ui.label(RichText::new(tr!("This map's trees are Dynamic Trees' (Objects ▸ Grow trees).")).size(11.5).color(pal.weak));
+        } else {
+            ui.add_enabled_ui(s.trees.on, |ui| crate::widgets::checkbox(ui, &mut s.dynamic_trees, tr!("Trees of the Dynamic Trees mod")).on_hover_text(tr!("Every species of the map becomes the mod's, the trees already on it too. Export for Minecraft 1.20.1, 1.21.1 or 26.1.2 and play with the mod installed")));
+        }
         if s.villages.on {
             let note = match villages {
                 Villages::Ready => None,
@@ -489,6 +494,9 @@ pub fn populate(world: &mut massif_core::world::World, dim: usize, settings: &Se
                 massif_core::species::regrow_layer(&mut reg, k);
             }
         }
+    }
+    if settings.dynamic_trees && settings.trees.on {
+        massif_core::species::set_dynamic(&mut reg, true);
     }
     let mut history = massif_core::history::History::new(1);
     history.begin(tr!("Populate"), dim);

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
 
+pub mod dynamic;
 mod growth;
 mod plant;
 mod tubes;
@@ -152,15 +153,19 @@ pub enum Engine {
     /// (the pipe model), shaded twigs bare, the leaves in small tufts along
     /// the twigs (see the `growth` module).
     Growth,
+    /// The trees of the Dynamic Trees mod, in its own blocks (see
+    /// [`dynamic`]); those it has none of grow by Rules.
+    Dynamic,
 }
 
 impl Engine {
-    pub const ALL: [Engine; 2] = [Engine::Rules, Engine::Growth];
+    pub const ALL: [Engine; 3] = [Engine::Rules, Engine::Growth, Engine::Dynamic];
 
     pub const fn name(self) -> &'static str {
         match self {
             Engine::Rules => "Rules",
             Engine::Growth => "Growth",
+            Engine::Dynamic => "Dynamic Trees",
         }
     }
 
@@ -169,6 +174,7 @@ impl Engine {
         match self {
             Engine::Rules => "rules",
             Engine::Growth => "growth",
+            Engine::Dynamic => "dynamic",
         }
     }
 
@@ -1002,6 +1008,11 @@ fn axis(d: V) -> u8 {
 
 /// Grow a tree. The same settings and seed give the same tree.
 pub fn grow(p: &TreeParams, name: &str) -> ObjectDef {
+    if p.engine == Engine::Dynamic
+        && let Some(def) = dynamic::grow(p, name)
+    {
+        return def;
+    }
     // All changes precede voxelisation and the connectivity / decay pass.
     // The user's own shapes, game scale, dead forms and unlisted species
     // retain the original stream, including its order of random draws.

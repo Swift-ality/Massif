@@ -263,6 +263,10 @@ impl ObjectRules {
 /// A colour for a block, told from its name, when the game's own is not
 /// known: leaves green, logs brown, stone grey…
 pub fn guess_color(state: &str) -> [u8; 3] {
+    // A tree of Dynamic Trees: as the game's block it looks like.
+    if let std::borrow::Cow::Owned(look) = crate::treegen::dynamic::look(state) {
+        return guess_color(&look);
+    }
     let name = state.split('[').next().unwrap_or(state);
     let n = name.strip_prefix("minecraft:").unwrap_or(name);
     if let Some(c) = crate::registry::plant_color(state) {
@@ -1161,6 +1165,16 @@ pub fn transform_state(state: &str, turn: u8, mirror: bool) -> String {
     for &(k, v) in &props {
         let value: String = match k {
             "facing" | "horizontal_facing" => turn_side(v, turn, mirror).to_owned(),
+            // The side a trunk's shell of Dynamic Trees has the trunk on:
+            // `n`, `nw`…
+            "coredir" => {
+                let sides = v.chars().map(|c| SIDES.iter().copied().find(|s| s.starts_with(c)).map_or("", |s| &turn_side(s, turn, mirror)[..1]));
+                let (mut ns, mut ew) = (String::new(), String::new());
+                for s in sides {
+                    if s == "n" || s == "s" { ns += s } else { ew += s }
+                }
+                ns + &ew
+            }
             "axis" if turn % 2 == 1 => match v {
                 "x" => "z".into(),
                 "z" => "x".into(),

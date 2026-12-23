@@ -1,0 +1,3 @@
+**The tree generator grows Dynamic Trees**
+
+**Grow trees ▸ Dynamic Trees ▸ Use the mod** grows a species as the trees of the Dynamic Trees mod: its own shapes, branches, leaves and rooty soil, so that in the game they fall whole, grow and seed as its trees do. No layer to make and no schematic to bring from the game. **Dynamic Trees for every species** switches the whole map at once, for the Forest node, Populate, vegetation groups and the trees already on it, and back; Populate has the same choice, and scripts write `oak@dynamic`. The soil under each trunk is that of the ground it stands in. Export for Minecraft 1.20.1, 1.21.1 or 26.1.2 and play with the mod installed.

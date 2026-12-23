@@ -778,6 +778,11 @@ fn build(def: &ObjectDef, cat: Option<&massif_assets::Catalogue>) -> (Model, egu
             if k == 0 || id.ends_with(":air") {
                 return Look::Air;
             }
+            // (The shells a trunk of Dynamic Trees wider than a block has
+            // around it: what is seen is the trunk.)
+            if id == "dynamictrees:trunk_shell" {
+                return Look::Air;
+            }
             let leafy = id.ends_with("leaves") || id.ends_with("needles") || id.contains("leaf_branch") || id.contains("needles_");
             let block = cat.and_then(|c| c.block(id));
             let colour = def.color(k as u16);
@@ -893,12 +898,56 @@ fn build(def: &ObjectDef, cat: Option<&massif_assets::Catalogue>) -> (Model, egu
         _ => false,
     };
     let (ax, az) = (def.anchor[0] as f32, def.anchor[2] as f32);
+    // The branches of Dynamic Trees: each as thick as it is, reaching to
+    // those it joins and to the soil.
+    let radii: Vec<Option<f32>> = def.palette.iter().map(|s| massif_core::treegen::dynamic::branch_radius(s).map(|r| r as f32 / 16.0)).collect();
+    let branch = |x: i64, y: i64, z: i64| {
+        if x < 0 || y < 0 || z < 0 || x >= w as i64 || y >= h as i64 || z >= l as i64 {
+            return None;
+        }
+        let k = def.at(x as usize, y as usize, z as usize) as usize;
+        if massif_core::treegen::dynamic::is_rooty(&def.palette[k]) { Some(0.5) } else { radii.get(k).copied().flatten() }
+    };
     for y in foot.saturating_sub(1)..h {
         let under = y < foot;
         for z in 0..l {
             for x in 0..w {
                 let (xi, yi, zi) = (x as i64, y as i64, z as i64);
                 let o = [x as f32 - ax, y as f32 - foot as f32, z as f32 - az];
+                if let (Some(r), Look::Box { tiles, tint, .. }) = (radii.get(def.at(x, y, z) as usize).copied().flatten(), look(xi, yi, zi)) {
+                    let mut parts = vec![([0.5 - r; 3], [0.5 + r; 3])];
+                    if r > 0.5 {
+                        parts = vec![([0.5 - r, 0.0, 0.5 - r], [0.5 + r, 1.0, 0.5 + r])];
+                    }
+                    for axis in 0..3 {
+                        for side in [-1i64, 1] {
+                            let mut to = [xi, yi, zi];
+                            to[axis] += side;
+                            let Some(other) = branch(to[0], to[1], to[2]) else { continue };
+                            let a = r.min(other).min(0.5);
+                            let (mut lo, mut hi) = ([0.5 - a; 3], [0.5 + a; 3]);
+                            (lo[axis], hi[axis]) = if side < 0 { (0.0, 0.5 - a) } else { (0.5 + a, 1.0) };
+                            if r < 0.5 {
+                                parts.push((lo, hi));
+                            }
+                        }
+                    }
+                    for ([x0, y0, z0], [x1, y1, z1]) in parts {
+                        let at = |f: f32| f.clamp(0.0, 1.0);
+                        let faces = [
+                            ([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], tiles[0], 1.0, [x0, z0, x1, z1]),
+                            ([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], tiles[2], 0.5, [x0, z0, x1, z1]),
+                            ([[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]], tiles[1], 0.6, [z0, 1.0 - y1, z1, 1.0 - y0]),
+                            ([[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], tiles[1], 0.6, [z0, 1.0 - y1, z1, 1.0 - y0]),
+                            ([[x0, y1, z1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], tiles[1], 0.8, [x0, 1.0 - y1, x1, 1.0 - y0]),
+                            ([[x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0]], tiles[1], 0.8, [x0, 1.0 - y1, x1, 1.0 - y0]),
+                        ];
+                        for (corners, tile, k, [u0, v0, u1, v1]) in faces {
+                            m.quad(corners.map(|c| add(o, c)), tile_uv(tile, cols, rows, [at(u0), at(v0)], [at(u1), at(v1)]), shade(tint, k), false);
+                        }
+                    }
+                    continue;
+                }
                 match look(xi, yi, zi) {
                     Look::Air => {}
                     Look::Model(_) if under => {}

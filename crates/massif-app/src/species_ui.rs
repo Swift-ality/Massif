@@ -59,6 +59,7 @@ fn choices(key: &str) -> Vec<&'static str> {
             "grand" => Some("Grand"),
             "survival" => Some("Survival"),
             "detailed" => Some("Detailed"),
+            "dynamic" => Some("Dynamic Trees"),
             c => massif_core::treegen::Form::ALL.into_iter().find(|f| f.id() == c).map(|f| f.name()),
         })
         .collect()

@@ -23,7 +23,7 @@
 
 use crate::objects::{ObjectDef, ObjectLayerDef};
 use crate::registry::Registry;
-use crate::treegen::{TreeParams, TreePreset, TreeScale};
+use crate::treegen::{Engine, TreeParams, TreePreset, TreeScale, dynamic};
 use crate::treepack::{TreeKind, VARIANTS};
 use serde::{Deserialize, Serialize};
 
@@ -180,8 +180,8 @@ pub fn all(own: &[Species]) -> Vec<Species> {
 /// and spaces aside. A key may make the species' choices after an `@`, as
 /// scripts write them: `oak@grand`, `spruce@game+detailed`, `oak@fallen`
 /// (`game` or `grand`, `survival` or `detailed`, a form: `alive`, `dead`,
-/// `fallen` or `stump`, and an engine: `rules` or `growth`, joined by
-/// `+`); the species found is then that one so made, of id the whole key.
+/// `fallen` or `stump`, and an engine: `rules`, `growth` or `dynamic`,
+/// joined by `+`); the species found is then that one so made, of id the whole key.
 pub fn find(own: &[Species], key: &str) -> Option<Species> {
     let key = key.trim();
     if let Some((base, choices)) = key.split_once('@') {
@@ -254,6 +254,10 @@ impl Species {
                     q.trunk = (q.trunk * origin.shrink.sqrt()).max(1.0);
                     q.leaf_size = p.leaf_size * origin.shrink.sqrt();
                 }
+                // (Dynamic Trees has no bushes: the game's blocks make them.)
+                if q.engine == Engine::Dynamic && (origin.shrink < 0.5 || !dynamic::has(p)) {
+                    q.engine = Engine::Rules;
+                }
                 crate::treegen::grow(&q, &self.name)
             }
             Recipe::Pack(k) => {
@@ -300,6 +304,7 @@ impl Species {
     /// The radius of its crown in blocks, about, at a scale of 1.
     pub fn crown(&self) -> f32 {
         match &self.recipe {
+            Recipe::Grown(p) if p.engine == Engine::Dynamic && dynamic::has(p) => dynamic::crown(p).unwrap_or(4.0),
             Recipe::Grown(p) => (p.height * p.length * 0.6 * if p.trunk_share >= 1.0 { 0.8 } else { 1.0 }).max(p.leaf_size + 1.5).max(2.0),
             Recipe::Pack(k) => pack_crown(*k),
         }
@@ -339,6 +344,10 @@ pub fn save(reg: &mut Registry, species: Species) -> usize {
 pub fn regrow(reg: &mut Registry, id: &str) -> usize {
     let Some(s) = find(&reg.species, id) else { return 0 };
     let ks = grown_from(reg, id);
+    let of_the_mod = |reg: &Registry, k: usize| reg.objects[k].palette.iter().any(|s| s.starts_with(dynamic::NAMESPACE));
+    let before: Vec<bool> = ks.iter().map(|&k| of_the_mod(reg, k)).collect();
+    // The layers spaced by the reach of their trees, as they are made.
+    let spaced: Vec<usize> = (0..reg.object_layers.len()).filter(|&k| reg.object_layers[k].spacing == spacing_of(reg, &reg.object_layers[k])).collect();
     for &k in &ks {
         let old = &reg.objects[k];
         let origin = old.origin.as_deref().cloned().expect("grown from a species");
@@ -350,6 +359,14 @@ pub fn regrow(reg: &mut Registry, id: &str) -> usize {
         def.tree_size = old.tree_size;
         def.rules = old.rules.clone();
         reg.objects[k] = def;
+    }
+    // Trees that became Dynamic Trees', or the game's again, are of other
+    // widths: those layers are spaced for them.
+    let turned: Vec<u32> = ks.iter().zip(before).filter(|(k, was)| of_the_mod(reg, **k) != *was).map(|(&k, _)| k as u32).collect();
+    for k in spaced {
+        if reg.object_layers[k].objects.iter().any(|o| turned.contains(&o.0)) {
+            reg.object_layers[k].spacing = spacing_of(reg, &reg.object_layers[k]);
+        }
     }
     if !ks.is_empty() {
         let color = s.color();
@@ -375,6 +392,78 @@ pub fn regrow_layer(reg: &mut Registry, k: usize) -> usize {
         n += 1;
     }
     n
+}
+
+/// The spacing of the layer of trees `l` when it is made: by the widest.
+fn spacing_of(reg: &Registry, l: &ObjectLayerDef) -> u16 {
+    let reach = l.objects.iter().filter_map(|o| reg.objects.get(o.0 as usize)).map(|d| d.reach()).max().unwrap_or(2);
+    ((reach as f32 * 1.3) as u16 + 2).clamp(3, 64)
+}
+
+/// The settings a kind of the tree pack grows by as a tree of Dynamic
+/// Trees; `None` when the mod has none like it.
+fn dynamic_kin(k: TreeKind) -> Option<TreeParams> {
+    let (preset, height) = match k {
+        TreeKind::TallSpruce | TreeKind::SlenderSpruce | TreeKind::Larch | TreeKind::Fir => (TreePreset::Spruce, 14.0),
+        TreeKind::Redwood => (TreePreset::GiantSequoia, 30.0),
+        TreeKind::BigOak => (TreePreset::Oak, 14.0),
+        TreeKind::Rainforest => (TreePreset::Oak, 18.0),
+        TreeKind::Birch => (TreePreset::Birch, 11.0),
+        TreeKind::Cherry => (TreePreset::Cherry, 10.0),
+        TreeKind::Acacia => (TreePreset::Acacia, 9.0),
+        TreeKind::Willow => (TreePreset::Willow, 11.0),
+        TreeKind::Azalea | TreeKind::Bush | TreeKind::PaleOak | TreeKind::Dead | TreeKind::Palm => return None,
+    };
+    let mut p = TreeParams { height, engine: Engine::Dynamic, ..preset.params_at(TreeScale::Game) };
+    if k == TreeKind::Rainforest {
+        (p.wood, p.leaves) = ("jungle".into(), "jungle".into());
+    }
+    Some(p)
+}
+
+/// Whether species of the map grow as trees of Dynamic Trees.
+pub fn is_dynamic(own: &[Species]) -> bool {
+    own.iter().any(|s| matches!(&s.recipe, Recipe::Grown(p) if p.engine == Engine::Dynamic))
+}
+
+/// Grow every species of the map as the trees of the Dynamic Trees mod
+/// (`on`), or as they grew before: those the mod has a tree for, the tree
+/// pack's among them, but not those laid in another mod's blocks. The trees
+/// the map has grow again; gives how many.
+pub fn set_dynamic(reg: &mut Registry, on: bool) -> usize {
+    let mut ids = Vec::new();
+    for mut s in all(&reg.species) {
+        let kept = reg.species.iter().position(|o| o.id == s.id);
+        if on {
+            let p = match &s.recipe {
+                Recipe::Pack(k) => dynamic_kin(*k),
+                Recipe::Grown(p) => (p.engine != Engine::Dynamic && p.block_set.is_none() && dynamic::has(p)).then(|| TreeParams { engine: Engine::Dynamic, ..p.clone() }),
+            };
+            let Some(p) = p else { continue };
+            s.recipe = Recipe::Grown(p);
+        } else {
+            let Recipe::Grown(p) = &mut s.recipe else { continue };
+            if p.engine != Engine::Dynamic {
+                continue;
+            }
+            // (One of the tree pack, as it was switched: the pack's again.)
+            let pack = TreeKind::ALL.into_iter().find(|k| kind_id(*k) == s.id && dynamic_kin(*k).as_ref() == Some(&*p));
+            p.engine = Engine::Rules;
+            if let Some(k) = pack {
+                s.recipe = Recipe::Pack(k);
+            }
+        }
+        ids.push(s.id.clone());
+        let own = !builtin().contains(&s);
+        match kept {
+            Some(k) if own => reg.species[k] = s,
+            Some(k) => {
+                reg.species.remove(k);
+            }
+            None => reg.species.push(s),
+        }
+    }
+    ids.iter().map(|id| regrow(reg, id)).sum()
 }
 
 /// The object layer named after species `s` in `reg`: the one made before
@@ -418,9 +507,8 @@ pub fn install_mix(name: &str, species: &[(Species, u16)], reg: &mut Registry) -
     let indices: Vec<u32> = objects.iter().map(|o| o.0).collect();
     let mut layer = ObjectLayerDef::new(name, &indices, reg);
     layer.objects = objects;
-    let reach = indices.iter().map(|&k| reg.objects[k as usize].reach()).max().unwrap_or(2);
     // A forest: crowns may touch, a little.
-    layer.spacing = ((reach as f32 * 1.3) as u16 + 2).clamp(3, 64);
+    layer.spacing = spacing_of(reg, &layer);
     layer.density = 0.75;
     layer.color = species.first().map_or([58, 112, 52], |s| s.0.color());
     reg.add_object_layer(layer)
@@ -489,6 +577,35 @@ mod tests {
         assert_eq!(all(&reg.species).len(), 31);
         // Installed again: the same layer.
         assert_eq!(install(&find(&reg.species, "Spruce").unwrap(), &mut reg), alone);
+    }
+
+    /// Every tree of a map becomes Dynamic Trees' and the game's again.
+    #[test]
+    fn a_map_switches_to_dynamic_trees_and_back() {
+        let mut reg = Registry::vanilla();
+        for id in ["oak", "big_oaks", "tall_spruces", "palm", "dead", "bushes"] {
+            if let Some(s) = find(&reg.species, id) {
+                install(&s, &mut reg);
+            }
+        }
+        let before = reg.clone();
+        assert!(set_dynamic(&mut reg, true) > 0 && is_dynamic(&reg.species));
+        let of_the_mod = |d: &ObjectDef| d.palette.iter().any(|s| s.starts_with("dynamictrees:"));
+        for d in &reg.objects {
+            let o = d.origin.as_ref().unwrap();
+            let whole = o.shrink == 1.0 && !matches!(o.species.as_str(), "palm" | "dead" | "bushes");
+            assert!(!whole || of_the_mod(d), "{}", d.name);
+            assert!(o.shrink > 0.5 || !of_the_mod(d), "a bush of the game's: {}", d.name);
+        }
+        assert!(reg.object_layers[0].spacing > before.object_layers[0].spacing, "oaks as wide as the mod's stand apart");
+        assert_eq!(set_dynamic(&mut reg, true), 0, "switched already");
+        // A species met after grows as the mod's too.
+        let n = install(&find(&reg.species, "cherry").unwrap(), &mut reg);
+        assert!(of_the_mod(&reg.objects[reg.object_layer(n).unwrap().objects[0].0 as usize]));
+        reg.object_layers.pop();
+        reg.objects.truncate(before.objects.len());
+        set_dynamic(&mut reg, false);
+        assert_eq!(reg, before);
     }
 
     #[test]

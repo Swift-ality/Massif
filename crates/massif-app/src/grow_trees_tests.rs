@@ -196,3 +196,40 @@ fn conquest_growth_and_forms_are_choices_of_the_species() {
     assert!(p.block_set.is_none() && p.leaves == "oak", "back to the game's blocks and leaves");
     assert_eq!(p.engine, Engine::Rules, "the game's blocks grow by Rules");
 }
+
+/// Dynamic Trees: a species grown as the mod's, then every species of the
+/// map, one step to undo; rendered with MASSIF_SNAPSHOT_DIR.
+#[test]
+fn species_grow_as_dynamic_trees() {
+    let mut h = harness_with(ThemeChoice::Dark, ppp());
+    h.run_steps(3);
+    let reg = &mut h.state_mut().doc.world.registry;
+    let layer = massif_core::species::install(&massif_core::species::find(&[], "spruce").unwrap(), reg);
+    h.state_mut().tools.grow_trees = true;
+    h.run_steps(20);
+    h.get_by_label("Use the mod").click();
+    h.run_steps(4);
+    if let Some(Dialog::GrowTrees(f)) = &h.state().dialog {
+        assert_eq!(f.params.engine, massif_core::treegen::Engine::Dynamic);
+    }
+    if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) {
+        let _ = std::fs::create_dir_all(&dir);
+        for (wood, height) in [("oak", 12.0), ("spruce", 14.0), ("dark_oak", 12.0), ("acacia", 9.0)] {
+            if let Some(Dialog::GrowTrees(f)) = &mut h.state_mut().dialog {
+                (f.params.wood, f.params.leaves, f.params.height) = (wood.into(), wood.into(), height);
+            }
+            h.run_steps(4);
+            h.render().expect("rendered").save(dir.join(format!("dynamic-trees-{wood}@{}x.png", ppp()))).unwrap();
+        }
+    }
+    h.get_by_label("Dynamic Trees for every species").click();
+    h.run_steps(4);
+    let of_the_mod = |h: &egui_kittest::Harness<'_, MassifApp>| {
+        let reg = &h.state().doc.world.registry;
+        reg.objects[reg.object_layer(layer).unwrap().objects[0].0 as usize].palette.iter().any(|s| s.starts_with("dynamictrees:"))
+    };
+    assert!(of_the_mod(&h), "the map's spruces are the mod's");
+    let doc = &mut h.state_mut().doc;
+    doc.history.undo(&mut doc.world);
+    assert!(!of_the_mod(&h), "undone");
+}

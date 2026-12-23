@@ -67,6 +67,9 @@ pub struct Settings {
     pub water: Family,
     pub ores: Family,
     pub villages: Family,
+    /// Grow the map's species as trees of the Dynamic Trees mod (see
+    /// [`crate::species::set_dynamic`]).
+    pub dynamic_trees: bool,
     /// Lay over what is painted already (the families ticked repainted
     /// from scratch); otherwise painted columns are left as they are.
     pub replace: bool,
@@ -244,6 +247,7 @@ impl Default for Settings {
             water: Family::new(true),
             ores: Family::new(true),
             villages: Family::new(false),
+            dynamic_trees: false,
             replace: false,
             selection_only: false,
             seed: 1,
